@@ -1,4 +1,4 @@
-import { drawSprite } from '../utils.js';
+import { drawPixelLine, drawSprite, resolveActorCollisions } from '../utils.js';
 
 let refractCounter = 0;
 
@@ -139,9 +139,9 @@ function createIceRefraction(overlayEl) {
         const nx = x / mapCanvas.width - 0.5;
         const ny = y / mapCanvas.height - 0.5;
         const edgeWeight = Math.min(1, Math.abs(nx) * 1.4 + Math.abs(ny) * 1.4);
-        const waveX = Math.sin(x * 0.18 + Math.cos(y * 0.22) * 2) * 40 * edgeWeight;
-        const waveY = Math.cos(y * 0.22 + Math.sin(x * 0.15) * 2) * 40 * edgeWeight;
-        const grain = (Math.random() - 0.5) * 22;
+        const waveX = Math.sin(x * 0.18 + Math.cos(y * 0.22) * 2) * 38 * edgeWeight;
+        const waveY = Math.cos(y * 0.22 + Math.sin(x * 0.15) * 2) * 38 * edgeWeight;
+        const grain = (Math.random() - 0.5) * 20;
 
         data[idx] = Math.max(0, Math.min(255, Math.round(128 + waveX + grain)));
         data[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + waveY + grain)));
@@ -160,7 +160,7 @@ function createIceRefraction(overlayEl) {
         ? `url("#${filterId}") blur(1.4px) saturate(1.039)`
         : 'blur(3.5px) saturate(1.05)';
     } else if (state === 'freezing') {
-      rule = `blur(${(progress * 2.2).toFixed(2)}px)`;
+      rule = `blur(${(progress * 1.8).toFixed(2)}px)`;
     } else if (state === 'hover-thawed') {
       rule = 'blur(0.6px)';
     }
@@ -176,71 +176,105 @@ function createIceRefraction(overlayEl) {
 }
 
 // ============================================================================
-// Ice Backdrop Cracks & Inward Frost Creep
+// Pixelated Sparse Ice Cracks + Corner Frost + Trapped Bubbles (matches img1)
 // ============================================================================
+
+function drawFrostCrystal(ctx, cx, cy, radius, arms = 6) {
+  for (let i = 0; i < arms; i++) {
+    const a = (i / arms) * Math.PI * 2 + 0.2;
+    const ex = cx + Math.cos(a) * radius;
+    const ey = cy + Math.sin(a) * radius;
+    drawPixelLine(ctx, cx, cy, ex, ey, 'rgba(215, 244, 255, 0.26)', 1);
+
+    // Tiny crystalline barbs along each arm
+    for (const frac of [0.45, 0.72]) {
+      const bx = cx + Math.cos(a) * radius * frac;
+      const by = cy + Math.sin(a) * radius * frac;
+      const bLen = radius * 0.28;
+      drawPixelLine(ctx, bx, by, bx + Math.cos(a + 0.7) * bLen, by + Math.sin(a + 0.7) * bLen, 'rgba(215, 244, 255, 0.20)', 1);
+      drawPixelLine(ctx, bx, by, bx + Math.cos(a - 0.7) * bLen, by + Math.sin(a - 0.7) * bLen, 'rgba(215, 244, 255, 0.20)', 1);
+    }
+  }
+}
+
+function drawBubbleCluster(ctx, cx, cy, count) {
+  for (let i = 0; i < count; i++) {
+    const bx = cx + (Math.random() - 0.5) * 34;
+    const by = cy + (Math.random() - 0.5) * 20;
+    const r = 1 + Math.random() * 2.2;
+    ctx.strokeStyle = 'rgba(180, 232, 255, 0.28)';
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.arc(bx, by, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(235, 250, 255, 0.4)';
+    ctx.fillRect(Math.round(bx - r * 0.4), Math.round(by - r * 0.4), 1, 1);
+  }
+}
 
 function drawIceBackdrop(ctx, width, height) {
   ctx.clearRect(0, 0, width + 1, height + 1);
 
+  // 1. Very faint Voronoi-like ice tension lines (no chunky diagonal stripes)
   ctx.save();
-  const facets = [
-    [[0, 0], [width * 0.28, 0], [width * 0.12, height * 0.65], [0, height * 0.4]],
-    [[width, 0], [width * 0.72, 0], [width * 0.88, height * 0.7], [width, height * 0.45]],
-    [[width * 0.35, height], [width * 0.62, 0], [width * 0.74, 0], [width * 0.46, height]],
+  ctx.strokeStyle = 'rgba(195, 238, 255, 0.055)';
+  ctx.lineWidth = 1;
+  const nodes = [
+    [width * 0.18, 0],
+    [width * 0.52, height * 0.35],
+    [width * 0.85, height * 0.12],
+    [width * 0.36, height],
+    [width * 0.74, height],
   ];
-  ctx.fillStyle = 'rgba(185, 232, 255, 0.045)';
-  for (const poly of facets) {
+  const edges = [[0, 1], [1, 2], [1, 3], [1, 4], [2, 4]];
+  for (const [a, b] of edges) {
     ctx.beginPath();
-    poly.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-    ctx.closePath();
-    ctx.fill();
+    ctx.moveTo(nodes[a][0], nodes[a][1]);
+    ctx.lineTo(nodes[b][0], nodes[b][1]);
+    ctx.stroke();
   }
   ctx.restore();
 
-  const cracks = [];
-  const seeds = [
-    { x: width - 2, y: 4, angle: Math.PI * 0.84, len: Math.min(width * 0.28, 170) },
-    { x: width - 28, y: 1, angle: Math.PI * 0.66, len: Math.min(width * 0.16, 95) },
-    { x: 2, y: height - 10, angle: -Math.PI * 0.12, len: Math.min(width * 0.22, 125) },
-    { x: 8, y: 2, angle: Math.PI * 0.22, len: Math.min(width * 0.12, 75) },
-  ];
-
-  function grow(x, y, angle, length, depth) {
-    if (depth > 3 || length < 8) return;
-    const steps = Math.max(4, Math.floor(length / 12));
+  // 2. Sparse, angular, pixel-stepped stress fractures (matches img1!)
+  function drawFracture(x, y, angle, segments, segLen, hasFork = false) {
     let cx = x;
     let cy = y;
-    const pts = [{ x: cx, y: cy }];
     let a = angle;
 
-    for (let i = 0; i < steps; i++) {
-      a += (Math.random() - 0.5) * 0.55;
-      const seg = length / steps;
-      cx += Math.cos(a) * seg;
-      cy += Math.sin(a) * seg;
-      pts.push({ x: cx, y: cy });
-      if (Math.random() < 0.42 && depth < 3) {
-        grow(cx, cy, a + (Math.random() > 0.5 ? 0.68 : -0.68), length * 0.5, depth + 1);
+    for (let i = 0; i < segments; i++) {
+      a += (Math.random() - 0.5) * 0.24;
+      const nx = cx + Math.cos(a) * segLen;
+      const ny = cy + Math.sin(a) * segLen;
+
+      // Subtle shadow + crisp 1px pixel-stepped fracture
+      drawPixelLine(ctx, cx, cy + 1, nx, ny + 1, 'rgba(6, 18, 34, 0.32)', 1);
+      drawPixelLine(ctx, cx, cy, nx, ny, 'rgba(225, 247, 255, 0.55)', 1);
+
+      if (hasFork && i === Math.floor(segments / 2)) {
+        const fa = a + (Math.random() > 0.5 ? 0.55 : -0.55);
+        const fx = nx + Math.cos(fa) * segLen * 0.9;
+        const fy = ny + Math.sin(fa) * segLen * 0.9;
+        drawPixelLine(ctx, nx, ny, fx, fy, 'rgba(210, 242, 255, 0.35)', 1);
       }
+      cx = nx;
+      cy = ny;
     }
-    cracks.push({ pts, alpha: Math.max(0.18, 0.46 - depth * 0.1) });
   }
 
-  seeds.forEach((s) => grow(s.x, s.y, s.angle, s.len, 0));
+  // Top-right main angular fracture + subtle horizontal splinter
+  drawFracture(width - 12, 4, Math.PI * 0.85, 4, Math.min(width * 0.045, 26), true);
+  drawFracture(width - 52, 26, Math.PI * 0.98, 2, 22, false);
+  // Subtle top-center & bottom-left hairline cracks
+  drawFracture(width * 0.58, 2, Math.PI * 0.40, 2, 20, false);
+  drawFracture(width * 0.40, height - 2, -Math.PI * 0.58, 2, 18, false);
+  drawFracture(2, height * 0.62, Math.PI * 0.10, 3, Math.min(width * 0.04, 24), true);
 
-  for (const cr of cracks) {
-    ctx.beginPath();
-    ctx.strokeStyle = `rgba(6, 20, 38, ${cr.alpha * 0.65})`;
-    ctx.lineWidth = 1.1;
-    cr.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y + 0.8) : ctx.lineTo(p.x, p.y + 0.8)));
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.strokeStyle = `rgba(220, 246, 255, ${cr.alpha})`;
-    ctx.lineWidth = 0.75;
-    cr.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-    ctx.stroke();
-  }
+  // 3. Delicate frost crystal ferns in corners + trapped air bubbles
+  drawFrostCrystal(ctx, width - 14, 14, 18, 6);
+  drawFrostCrystal(ctx, 12, 12, 11, 5);
+  drawBubbleCluster(ctx, width * 0.63, 22, 10);
+  drawBubbleCluster(ctx, width * 0.30, height - 18, 7);
 }
 
 function drawCreepingIce(ctx, width, height, progress, noiseSeed) {
@@ -253,13 +287,14 @@ function drawCreepingIce(ctx, width, height, progress, noiseSeed) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
+  // Bright icy frosted border halo (like img1)
   const rim = ctx.createRadialGradient(
-    width / 2, height / 2, Math.min(width, height) * 0.2,
-    width / 2, height / 2, Math.max(width, height) * 0.62
+    width / 2, height / 2, Math.min(width, height) * 0.18,
+    width / 2, height / 2, Math.max(width, height) * 0.60
   );
   rim.addColorStop(0, 'rgba(190, 235, 255, 0)');
-  rim.addColorStop(0.72, 'rgba(165, 222, 255, 0.12)');
-  rim.addColorStop(1, 'rgba(215, 244, 255, 0.34)');
+  rim.addColorStop(0.70, 'rgba(165, 222, 255, 0.10)');
+  rim.addColorStop(1, 'rgba(215, 244, 255, 0.36)');
   ctx.fillStyle = rim;
   ctx.fillRect(0, 0, width, height);
 
@@ -307,7 +342,23 @@ function drawCreepingIce(ctx, width, height, progress, noiseSeed) {
 }
 
 // ============================================================================
-// Phase-Driven Winter Vignettes
+// Helper: Fluttering Scarf Trail Behind Moving Skaters (like img1)
+// ============================================================================
+
+function drawFlutterScarf(ctx, x, y, dirMovingRight, color, t, seed) {
+  const dir = dirMovingRight ? -1 : 1;
+  const sx = Math.round(x + dir * 2);
+  const sy = Math.round(y - 11);
+  const wave = Math.sin(t * 9 + seed) * 1.5;
+
+  ctx.fillStyle = color;
+  ctx.fillRect(sx, sy, 3, 2);
+  ctx.fillRect(Math.round(sx + dir * 3), Math.round(sy + wave * 0.5), 3, 1);
+  ctx.fillRect(Math.round(sx + dir * 6), Math.round(sy + wave), 2, 1);
+}
+
+// ============================================================================
+// Phase-Driven Winter Vignettes (With Collision Avoidance + Depth Sorting)
 // ============================================================================
 
 function createWinterScenes() {
@@ -315,7 +366,7 @@ function createWinterScenes() {
   const rand = (min, max) => min + Math.random() * (max - min);
 
   return [
-    // 1. Ice Skaters
+    // 1. Ice Skaters (with collision avoidance & pixelated skate arcs)
     {
       name: 'skaters',
       init(w, h) {
@@ -327,13 +378,14 @@ function createWinterScenes() {
         this.skaters = Array.from({ length: count }, (_, i) => {
           const fromLeft = Math.random() < 0.5;
           return {
-            x: fromLeft ? -25 - i * 45 : w + 25 + i * 45,
-            y: h * rand(0.45, 0.78),
+            x: fromLeft ? -25 - i * 48 : w + 25 + i * 48,
+            y: h * (0.44 + (i % 3) * 0.14),
             vx: (fromLeft ? 1 : -1) * rand(58, 86),
+            vy: rand(-14, 14),
             phase: rand(0, Math.PI * 2),
-            amp: h * rand(0.09, 0.18),
-            freq: rand(1.5, 2.3),
+            freq: rand(1.4, 2.2),
             pal: WINTER_PALETTES[i % WINTER_PALETTES.length],
+            skipCollision: false,
           };
         });
       },
@@ -341,12 +393,29 @@ function createWinterScenes() {
         this.elapsed += dt;
         if (this.phase === 'active' && this.elapsed >= this.actDuration) this.phase = 'exit';
 
+        for (const s of this.skaters) {
+          const prevX = s.x;
+          const prevY = s.y;
+          s.x += s.vx * dt;
+          s.y += (Math.sin(t * s.freq + s.phase) * 24 + s.vy) * dt;
+          s.y = Math.max(26, Math.min(h - 8, s.y));
+          s.skipCollision = s.x < 0 || s.x > w;
+
+          if (s.x > -16 && s.x < w + 16) {
+            this.trails.push({ x0: prevX, y0: prevY, x1: s.x, y1: s.y, life: 1 });
+          }
+        }
+
+        // Prevent skaters from phasing through each other!
+        resolveActorCollisions(this.skaters, dt, {
+          radiusX: 22,
+          radiusY: 12,
+          minY: 26,
+          maxY: h - 8,
+        });
+
         let anyVisible = false;
         for (const s of this.skaters) {
-          s.x += s.vx * dt;
-          s.y = Math.max(24, Math.min(h - 8, h * 0.62 + Math.sin(t * s.freq + s.phase) * s.amp));
-          if (s.x > -20 && s.x < w + 20) this.trails.push({ x: s.x, y: s.y - 1, life: 1 });
-
           if (this.phase === 'active') {
             if (s.vx > 0 && s.x > w + 32) s.x = -28;
             if (s.vx < 0 && s.x < -32) s.x = w + 28;
@@ -356,18 +425,20 @@ function createWinterScenes() {
           }
         }
 
-        this.trails.forEach((tr) => (tr.life -= dt * 0.25));
+        this.trails.forEach((tr) => (tr.life -= dt * 0.24));
         this.trails = this.trails.filter((tr) => tr.life > 0);
         return this.phase === 'exit' && !anyVisible && this.trails.length === 0;
       },
       draw(ctx, t) {
         for (const tr of this.trails) {
-          ctx.fillStyle = `rgba(215, 246, 255, ${tr.life * 0.5})`;
-          ctx.fillRect(Math.round(tr.x), Math.round(tr.y), 3, 1);
+          drawPixelLine(ctx, tr.x0, tr.y0, tr.x1, tr.y1, `rgba(215, 246, 255, ${tr.life * 0.45})`, 1);
         }
-        for (const s of this.skaters) {
+
+        const sorted = [...this.skaters].sort((a, b) => a.y - b.y);
+        for (const s of sorted) {
           const sp = Math.floor(t * 6) % 2 === 0 ? WINTER_SPRITES.walkA : WINTER_SPRITES.walkB;
           drawSprite(ctx, sp, s.pal, s.x, s.y, 1.5, s.vx < 0);
+          drawFlutterScarf(ctx, s.x, s.y, s.vx > 0, s.pal.S, t, s.phase);
         }
       },
     },
@@ -522,7 +593,7 @@ function createWinterScenes() {
       },
     },
 
-    // 3. Ice Hockey
+    // 3. Ice Hockey (with collision avoidance so players never overlap)
     {
       name: 'hockey',
       init(w, h) {
@@ -535,11 +606,11 @@ function createWinterScenes() {
         this.netAlpha = 0;
         this.puck = { x: w * 0.5, y: this.midY, vx: pick([-1, 1]) * 95, vy: rand(-30, 30) };
         this.players = [
-          { x: -24, tx: this.leftGoalX + 16, y: this.midY, pal: WINTER_PALETTES[0], team: -1, goalie: true },
-          { x: w + 24, tx: this.rightGoalX - 16, y: this.midY, pal: WINTER_PALETTES[1], team: 1, goalie: true },
-          { x: -45, tx: w * 0.40, y: h * 0.50, pal: WINTER_PALETTES[0], team: -1, phase: 0 },
-          { x: w + 45, tx: w * 0.60, y: h * 0.74, pal: WINTER_PALETTES[1], team: 1, phase: 2 },
-          { x: -65, tx: w * 0.46, y: h * 0.76, pal: WINTER_PALETTES[0], team: -1, phase: 4 },
+          { x: -24, tx: this.leftGoalX + 16, y: this.midY, pal: WINTER_PALETTES[0], team: -1, goalie: true, skipCollision: false },
+          { x: w + 24, tx: this.rightGoalX - 16, y: this.midY, pal: WINTER_PALETTES[1], team: 1, goalie: true, skipCollision: false },
+          { x: -45, tx: w * 0.40, y: h * 0.50, pal: WINTER_PALETTES[0], team: -1, phase: 0, skipCollision: false },
+          { x: w + 45, tx: w * 0.60, y: h * 0.74, pal: WINTER_PALETTES[1], team: 1, phase: 2, skipCollision: false },
+          { x: -65, tx: w * 0.46, y: h * 0.76, pal: WINTER_PALETTES[0], team: -1, phase: 4, skipCollision: false },
         ];
       },
       update(dt, t, w, h) {
@@ -554,6 +625,7 @@ function createWinterScenes() {
               p.x += Math.sign(dx) * 85 * dt;
               allIn = false;
             }
+            p.skipCollision = p.x < 0 || p.x > w;
           }
           if (allIn && this.netAlpha >= 1) {
             this.phase = 'play';
@@ -569,10 +641,13 @@ function createWinterScenes() {
           if (this.puck.y < 26 || this.puck.y > h - 10) this.puck.vy *= -1;
 
           for (const p of this.players) {
+            p.skipCollision = false;
+            const prevX = p.x;
+            const prevY = p.y;
             if (p.goalie) {
               p.y += (Math.max(h * 0.45, Math.min(h * 0.78, this.puck.y)) - p.y) * 3.5 * dt;
             } else {
-              const tx = this.puck.x + p.team * 16;
+              const tx = this.puck.x + p.team * 18;
               const ty = this.puck.y + Math.sin(t * 2 + p.phase) * 14;
               p.x += (tx - p.x) * 2 * dt;
               p.y += (ty - p.y) * 2 * dt;
@@ -581,8 +656,15 @@ function createWinterScenes() {
                 this.puck.vy = rand(-55, 55);
               }
             }
-            this.trails.push({ x: p.x, y: p.y - 1, life: 1 });
+            this.trails.push({ x0: prevX, y0: prevY, x1: p.x, y1: p.y, life: 1 });
           }
+
+          resolveActorCollisions(this.players, dt, {
+            radiusX: 18,
+            radiusY: 11,
+            minY: 26,
+            maxY: h - 10,
+          });
 
           if (this.elapsed >= 13) {
             this.phase = 'exit';
@@ -592,16 +674,19 @@ function createWinterScenes() {
           this.netAlpha = Math.max(0, 1 - this.elapsed / 1.0);
           let anyOnScreen = false;
           for (const p of this.players) {
+            p.skipCollision = p.x < 0 || p.x > w;
+            const prevX = p.x;
             p.x += (p.team < 0 ? -95 : 95) * dt;
             if (p.x > -30 && p.x < w + 30) {
               anyOnScreen = true;
-              this.trails.push({ x: p.x, y: p.y - 1, life: 1 });
+              this.trails.push({ x0: prevX, y0: p.y, x1: p.x, y1: p.y, life: 1 });
             }
           }
+          resolveActorCollisions(this.players, dt, { radiusX: 18, radiusY: 10, minY: 26, maxY: h - 10 });
           if (!anyOnScreen && this.netAlpha <= 0 && this.trails.length === 0) return true;
         }
 
-        this.trails.forEach((tr) => (tr.life -= dt * 0.35));
+        this.trails.forEach((tr) => (tr.life -= dt * 0.32));
         this.trails = this.trails.filter((tr) => tr.life > 0);
         return false;
       },
@@ -616,12 +701,12 @@ function createWinterScenes() {
         }
 
         for (const tr of this.trails) {
-          ctx.fillStyle = `rgba(215, 245, 255, ${tr.life * 0.45})`;
-          ctx.fillRect(Math.round(tr.x), Math.round(tr.y), 2, 1);
+          drawPixelLine(ctx, tr.x0, tr.y0, tr.x1, tr.y1, `rgba(215, 245, 255, ${tr.life * 0.4})`, 1);
         }
 
         const sp = Math.floor(t * 7) % 2 === 0 ? WINTER_SPRITES.walkA : WINTER_SPRITES.walkB;
-        for (const p of this.players) {
+        const sorted = [...this.players].sort((a, b) => a.y - b.y);
+        for (const p of sorted) {
           const faceLeft = this.phase === 'exit' ? p.team < 0 : p.x > this.puck.x;
           drawSprite(ctx, sp, p.pal, p.x, p.y, 1.5, faceLeft);
 
@@ -652,11 +737,11 @@ function createWinterScenes() {
         this.timer = 0;
         this.kiteLift = 0;
         this.flyers = [
-          { x: this.fromLeft ? -24 : w + 24, tx: base - 14, y: h * 0.74, pal: WINTER_PALETTES[0], kiteColor: '#ef4444', phase: 0 },
-          { x: this.fromLeft ? -52 : w + 52, tx: base + 16, y: h * 0.78, pal: WINTER_PALETTES[2], kiteColor: '#38bdf8', phase: 1.6 },
+          { x: this.fromLeft ? -24 : w + 24, tx: base - 18, y: h * 0.72, pal: WINTER_PALETTES[0], kiteColor: '#ef4444', phase: 0, skipCollision: false },
+          { x: this.fromLeft ? -56 : w + 56, tx: base + 18, y: h * 0.80, pal: WINTER_PALETTES[2], kiteColor: '#38bdf8', phase: 1.6, skipCollision: false },
         ];
       },
-      update(dt, t, w) {
+      update(dt, t, w, h) {
         this.timer += dt;
 
         if (this.phase === 'enter') {
@@ -667,7 +752,9 @@ function createWinterScenes() {
               f.x += Math.sign(dx) * 56 * dt;
               allArrived = false;
             }
+            f.skipCollision = f.x < 0 || f.x > w;
           }
+          resolveActorCollisions(this.flyers, dt, { radiusX: 20, radiusY: 10, minY: 28, maxY: h - 6 });
           if (allArrived) {
             this.phase = 'fly';
             this.timer = 0;
@@ -689,15 +776,18 @@ function createWinterScenes() {
           const dir = this.fromLeft ? -1 : 1;
           for (const f of this.flyers) {
             f.x += dir * 60 * dt;
+            f.skipCollision = f.x < 0 || f.x > w;
             if (f.x > -30 && f.x < w + 30) anyVisible = true;
           }
+          resolveActorCollisions(this.flyers, dt, { radiusX: 20, radiusY: 10, minY: 28, maxY: h - 6 });
           if (!anyVisible) return true;
         }
         return false;
       },
       draw(ctx, t) {
         const windDir = this.fromLeft ? 1 : -1;
-        for (const f of this.flyers) {
+        const sorted = [...this.flyers].sort((a, b) => a.y - b.y);
+        for (const f of sorted) {
           const isMoving = this.phase === 'enter' || this.phase === 'exit';
           const sp = isMoving
             ? Math.floor(t * 6) % 2 === 0 ? WINTER_SPRITES.walkA : WINTER_SPRITES.walkB
@@ -748,7 +838,7 @@ function createWinterScenes() {
       },
     },
 
-    // 5. Snowball Fight
+    // 5. Snowball Fight (with collision avoidance + Y-sorting)
     {
       name: 'snowball-fight',
       init(w, h) {
@@ -756,28 +846,31 @@ function createWinterScenes() {
         this.phase = 'enter';
         this.timer = 0;
         this.leftTeam = [
-          { x: -24, tx: w * rand(0.24, 0.30), y: this.groundY, pal: WINTER_PALETTES[0], cd: 0.4 },
-          { x: -50, tx: w * rand(0.33, 0.39), y: this.groundY - 8, pal: WINTER_PALETTES[2], cd: 1.0 },
+          { x: -24, tx: w * rand(0.24, 0.30), y: this.groundY, pal: WINTER_PALETTES[0], cd: 0.4, side: -1, skipCollision: false },
+          { x: -54, tx: w * rand(0.34, 0.40), y: this.groundY - 12, pal: WINTER_PALETTES[2], cd: 1.0, side: -1, skipCollision: false },
         ];
         this.rightTeam = [
-          { x: w + 24, tx: w * rand(0.68, 0.74), y: this.groundY, pal: WINTER_PALETTES[1], cd: 0.7 },
-          { x: w + 50, tx: w * rand(0.76, 0.82), y: this.groundY - 6, pal: WINTER_PALETTES[3], cd: 1.3 },
+          { x: w + 24, tx: w * rand(0.68, 0.74), y: this.groundY, pal: WINTER_PALETTES[1], cd: 0.7, side: 1, skipCollision: false },
+          { x: w + 54, tx: w * rand(0.77, 0.83), y: this.groundY - 10, pal: WINTER_PALETTES[3], cd: 1.3, side: 1, skipCollision: false },
         ];
         this.snowballs = [];
         this.puffs = [];
       },
-      update(dt, t, w) {
+      update(dt, t, w, h) {
         this.timer += dt;
+        const all = [...this.leftTeam, ...this.rightTeam];
 
         if (this.phase === 'enter') {
           let ready = true;
-          for (const m of [...this.leftTeam, ...this.rightTeam]) {
+          for (const m of all) {
             const dx = m.tx - m.x;
             if (Math.abs(dx) > 2) {
               m.x += Math.sign(dx) * 68 * dt;
               ready = false;
             }
+            m.skipCollision = m.x < 0 || m.x > w;
           }
+          resolveActorCollisions(all, dt, { radiusX: 20, radiusY: 10, minY: 28, maxY: h - 6 });
           if (ready) {
             this.phase = 'fight';
             this.timer = 0;
@@ -807,12 +900,15 @@ function createWinterScenes() {
           let anyVisible = false;
           for (const m of this.leftTeam) {
             m.x -= 72 * dt;
+            m.skipCollision = m.x < 0;
             if (m.x > -30) anyVisible = true;
           }
           for (const m of this.rightTeam) {
             m.x += 72 * dt;
+            m.skipCollision = m.x > w;
             if (m.x < w + 30) anyVisible = true;
           }
+          resolveActorCollisions(all, dt, { radiusX: 20, radiusY: 10, minY: 28, maxY: h - 6 });
           if (!anyVisible && this.snowballs.length === 0 && this.puffs.length === 0) return true;
         }
 
@@ -838,8 +934,11 @@ function createWinterScenes() {
           ? Math.floor(t * 7) % 2 === 0 ? WINTER_SPRITES.walkA : WINTER_SPRITES.walkB
           : WINTER_SPRITES.idle;
 
-        this.leftTeam.forEach((m) => drawSprite(ctx, sp, m.pal, m.x, m.y, 1.5, this.phase === 'exit'));
-        this.rightTeam.forEach((m) => drawSprite(ctx, sp, m.pal, m.x, m.y, 1.5, this.phase !== 'exit'));
+        const sorted = [...this.leftTeam, ...this.rightTeam].sort((a, b) => a.y - b.y);
+        for (const m of sorted) {
+          const faceLeft = m.side < 0 ? this.phase === 'exit' : this.phase !== 'exit';
+          drawSprite(ctx, sp, m.pal, m.x, m.y, 1.5, faceLeft);
+        }
 
         ctx.fillStyle = '#ffffff';
         this.snowballs.forEach((b) => {
