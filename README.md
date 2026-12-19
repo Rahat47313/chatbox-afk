@@ -19,3 +19,15 @@ Works out of the box in **JavaScript, TypeScript, JSX, TSX, React, Next.js, Vite
 - **Randomized Scene Director:** Shuffle-bag sequencing with per-scene randomization (entry sides, speeds, colors).
 - **Theme-Agnostic Plugin System:** Ships with a built-in `winter` theme (Ice Skaters, Ice Hockey, Ice Fishing, Kiting, Snowball Fight) and supports registering custom seasonal themes (`halloween`, `christmas`, etc.).
 - **Zero Dependencies & TypeScript Ready:** Includes `.d.ts` declarations with no build step required.
+
+---
+
+## Installation
+
+### From GitHub (via `npm`, `pnpm`, or `yarn`)
+```bash
+# Latest main branch
+npm install github:Rahat47313/chatbox-afk
+
+# Or pinned to a release tag (recommended)
+npm install github:Rahat47313/chatbox-afk#v1.0.0
