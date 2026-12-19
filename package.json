@@ -12,6 +12,10 @@
     "./react": {
       "types": "./src/react.d.ts",
       "default": "./src/react.js"
+    },
+    "./themes/*": {
+      "types": "./src/themes/*.d.ts",
+      "default": "./src/themes/*.js"
     }
   },
   "peerDependencies": {
