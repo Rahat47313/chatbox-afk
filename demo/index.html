@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chatbox AFK — Resizable Chatbox Test</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: #131314;
+      color: #e3e3e3;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    /* Top Test Controls */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 18px;
+      background: #1b1c1f;
+      border-bottom: 1px solid #2c2e33;
+      font-size: 13px;
+    }
+    .toolbar button, .toolbar select {
+      background: #282a2f;
+      color: #e3e3e3;
+      border: 1px solid #3c4048;
+      border-radius: 8px;
+      padding: 6px 12px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .toolbar button:hover { background: #33363d; }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #232830;
+      border: 1px solid #384454;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+    }
+    .badge[data-state="frozen"] { color: #7dd3fc; border-color: #38bdf8; }
+    .badge[data-state="freezing"] { color: #bae6fd; border-color: #7dd3fc; }
+    .badge[data-state="hover-thawed"] { color: #fde68a; border-color: #fbbf24; }
+
+    /* Mock Chat Area */
+    .chat-history {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      color: #8e9196;
+      text-align: center;
+      gap: 8px;
+      user-select: none;
+    }
+
+    /* Bottom Dock & Resizable Wrapper */
+    .bottom-dock {
+      display: flex;
+      justify-content: center;
+      padding: 0 20px 24px;
+    }
+    .resize-frame {
+      position: relative;
+      width: 680px;
+      height: 112px;
+      min-width: 280px;
+      max-width: calc(100vw - 40px);
+      min-height: 84px;
+      max-height: 360px;
+    }
+
+    /* Drag Handles outside the chatbox so resizing doesn't break the frost */
+    .handle-top {
+      position: absolute;
+      top: -8px;
+      left: 24px;
+      right: 24px;
+      height: 10px;
+      cursor: ns-resize;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 30;
+    }
+    .handle-top::after {
+      content: '';
+      width: 44px;
+      height: 4px;
+      border-radius: 99px;
+      background: #3f434c;
+      transition: background 0.15s;
+    }
+    .handle-top:hover::after { background: #7dd3fc; }
+
+    .handle-corner {
+      position: absolute;
+      top: -7px;
+      right: -7px;
+      width: 16px;
+      height: 16px;
+      cursor: nesw-resize;
+      border-radius: 50%;
+      background: #3f434c;
+      border: 2px solid #131314;
+      z-index: 31;
+      transition: background 0.15s, transform 0.15s;
+    }
+    .handle-corner:hover {
+      background: #7dd3fc;
+      transform: scale(1.15);
+    }
+
+    /* Actual Chatbox Element */
+    .chatbox {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: #1e1f22;
+      border: 1px solid #32353b;
+      border-radius: 20px;
+      padding: 14px 16px;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+    }
+    .chatbox textarea {
+      width: 100%;
+      flex: 1;
+      resize: none;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: #f1f3f4;
+      font-size: 15px;
+      font-family: inherit;
+    }
+    .chatbox textarea::placeholder { color: #7c8088; }
+    .chatbox-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 8px;
+    }
+    .pill-btn {
+      background: #2b2d32;
+      color: #c4c7c5;
+      border: none;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .run-btn {
+      background: #2f333a;
+      color: #e3e3e3;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="toolbar">
+    <strong>Chatbox Tester</strong>
+    <button id="btn-freeze">Freeze Now</button>
+    <button id="btn-thaw">Thaw</button>
+    <label>
+      AFK Timeout:
+      <select id="timeout-select">
+        <option value="3000" selected>3s (fast test)</option>
+        <option value="8000">8s</option>
+        <option value="15000">15s</option>
+      </select>
+    </label>
+    <span class="badge" id="state-badge" data-state="active">state: active</span>
+    <span class="badge" id="size-badge">680 × 112 px</span>
+  </div>
+
+  <div class="chat-history">
+    <p>Wait 3s (or click <strong>Freeze Now</strong>) with an empty chatbox.</p>
+    <p>Drag the top bar or top-right dot on the chatbox to resize it live.</p>
+    <p>Hover over the frozen box to see partial thaw; click inside or type to clear it.</p>
+  </div>
+
+  <div class="bottom-dock">
+    <div class="resize-frame" id="resize-frame">
+      <div class="handle-top" id="handle-top" title="Drag to resize height"></div>
+      <div class="handle-corner" id="handle-corner" title="Drag to resize width & height"></div>
+
+      <div class="chatbox" id="chatbox">
+        <textarea id="prompt-input" placeholder="Start typing a prompt to see what our models can do"></textarea>
+        <div class="chatbox-actions">
+          <div style="display:flex; gap:8px;">
+            <button class="pill-btn" type="button">+ Add</button>
+            <button class="pill-btn" type="button">Tools</button>
+          </div>
+          <button class="pill-btn run-btn" type="button">Run</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { attachChatboxIdle } from '../src/index.js';
+
+    const chatbox = document.getElementById('chatbox');
+    const frame = document.getElementById('resize-frame');
+    const stateBadge = document.getElementById('state-badge');
+    const sizeBadge = document.getElementById('size-badge');
+    const timeoutSelect = document.getElementById('timeout-select');
+
+    let frost = null;
+
+    function mountFrost(timeoutMs) {
+      frost?.destroy();
+      frost = attachChatboxIdle(chatbox, {
+        idleTimeoutMs: timeoutMs,
+        freezeDurationMs: 3200,
+        requireEmpty: true,
+        hoverThaw: true,
+        onStateChange(next) {
+          stateBadge.textContent = `state: ${next}`;
+          stateBadge.dataset.state = next;
+        },
+      });
+    }
+
+    mountFrost(Number(timeoutSelect.value));
+
+    document.getElementById('btn-freeze').addEventListener('click', () => {
+      const ok = frost.freezeNow();
+      if (!ok) alert('Clear the chatbox text first! (Freeze only starts when empty.)');
+    });
+
+    document.getElementById('btn-thaw').addEventListener('click', () => frost.thawNow());
+
+    timeoutSelect.addEventListener('change', (e) => {
+      mountFrost(Number(e.target.value));
+    });
+
+    // Live size badge
+    new ResizeObserver(() => {
+      const r = frame.getBoundingClientRect();
+      sizeBadge.textContent = `${Math.round(r.width)} × ${Math.round(r.height)} px`;
+    }).observe(frame);
+
+    // Drag-resize logic (height + symmetric width)
+    function makeResizer(handle, mode) {
+      handle.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const rect = frame.getBoundingClientRect();
+        const startW = rect.width;
+        const startH = rect.height;
+
+        const onMove = (ev) => {
+          const dy = startY - ev.clientY; // dragging up increases height
+          frame.style.height = `${Math.max(84, Math.min(360, startH + dy))}px`;
+
+          if (mode === 'both') {
+            const dx = ev.clientX - startX; // centered box: x2 keeps cursor aligned
+            frame.style.width = `${Math.max(280, Math.min(window.innerWidth - 40, startW + dx * 2))}px`;
+          }
+        };
+
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+    }
+
+    makeResizer(document.getElementById('handle-top'), 'height');
+    makeResizer(document.getElementById('handle-corner'), 'both');
+  </script>
+</body>
+</html>
